@@ -136,15 +136,15 @@ type ExpenseResponse struct {
 		NetBalance string `json:"net_balance"`
 	} `json:"users"`
 	Comments []struct {
-		Id           uint32 `json:"id"`
+		Id           uint64 `json:"id"`
 		Content      string `json:"content"`
 		CommentType  string `json:"comment_type"`
 		RelationType string `json:"relation_type"`
-		RelationId   uint32 `json:"relation_id"`
+		RelationId   uint64 `json:"relation_id"`
 		CreatedAt    string `json:"created_at"`
 		DeletedAt    string `json:"deleted_at"`
 		User         struct {
-			Id        uint32 `json:"id"`
+			Id        uint64 `json:"id"`
 			FirstName string `json:"first_name"`
 			LastName  string `json:"last_name"`
 			Picture   struct {

@@ -971,3 +971,21 @@ func TestClient_DeleteAndUndeleteExpense(t *testing.T) {
 		})
 	}
 }
+
+func TestClient_ExpenseByID_largeCommentIDs(t *testing.T) {
+	c := newTestClient(t, func(rw http.ResponseWriter, req *http.Request) {
+		_, _ = rw.Write([]byte(`{"expense": {"id": 5000000000, "comments": [
+			{"id": 5000000001, "relation_id": 5000000000, "user": {"id": 5000000002}}
+		]}}`))
+	})
+
+	expense, err := c.ExpenseByID(context.Background(), 5000000000)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	comment := expense.Comments[0]
+	if comment.Id != 5000000001 || comment.RelationId != 5000000000 || comment.User.Id != 5000000002 {
+		t.Errorf("unexpected comment %+v", comment)
+	}
+}

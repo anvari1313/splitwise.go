@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/anvari1313/splitwise.go"
 )
@@ -72,7 +73,11 @@ func friendsExamples(client splitwise.Client) {
 }
 
 func expensesExamples(client splitwise.Client) {
-	expensesRes, err := client.Expenses(context.Background())
+	expensesRes, err := client.Expenses(
+		context.Background(),
+		splitwise.ExpensesDatedAfter(time.Now().AddDate(0, -1, 0)),
+		splitwise.ExpensesLimit(50),
+	)
 	if err != nil {
 		panic(err)
 	}
@@ -86,6 +91,13 @@ func expensesExamples(client splitwise.Client) {
 		}
 
 		fmt.Printf("%+v\n", exp)
+
+		comments, err := client.Comments(context.Background(), exp.ID)
+		if err != nil {
+			panic(err)
+		}
+
+		fmt.Printf("%+v\n", comments)
 	}
 
 	userShares := []splitwise.UserShare{
@@ -132,6 +144,13 @@ func otherExamples(client splitwise.Client) {
 	}
 
 	categoriesRecursivePrint(0, categories)
+
+	notifications, err := client.Notifications(context.Background(), splitwise.NotificationsLimit(10))
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Printf("%+v\n", notifications)
 }
 
 func categoriesRecursivePrint(level int, categories []splitwise.Category) {
