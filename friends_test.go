@@ -276,3 +276,34 @@ func TestClient_DeleteFriend(t *testing.T) {
 		}
 	})
 }
+
+// The API reports some failures in an undocumented "error" field instead of "errors"
+func TestClient_friendSingularError(t *testing.T) {
+	calls := map[string]func(c *client) error{
+		`{"error": "some reason"}`: func(c *client) error {
+			_, err := c.CreateFriend(context.Background(), NewFriend{Email: "ada@example.com"})
+			return err
+		},
+		`{"success": false, "error": "some reason"}`: func(c *client) error {
+			_, err := c.DeleteFriend(context.Background(), 1)
+			return err
+		},
+	}
+
+	for body, call := range calls {
+		t.Run(body, func(t *testing.T) {
+			c := newTestClient(t, func(rw http.ResponseWriter, req *http.Request) {
+				_, _ = rw.Write([]byte(body))
+			})
+
+			err := call(c)
+			var respErr *ResponseError
+			if !errors.As(err, &respErr) {
+				t.Fatalf("unexpected error %v", err)
+			}
+			if got := respErr.Errors["base"]; len(got) != 1 || got[0] != "some reason" {
+				t.Errorf("unexpected errors %v", respErr.Errors)
+			}
+		})
+	}
+}
