@@ -8,7 +8,28 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"testing"
+	"time"
 )
+
+// checkGroup checks the values used in the responses of the tests of Groups and GroupByID
+func checkGroup(t *testing.T, group Group) {
+	t.Helper()
+
+	if group.ID != 0 || group.Name != "Non-group expenses" {
+		t.Errorf("unexpected group %+v", group)
+	}
+	if want := time.Date(2019, 9, 8, 10, 6, 5, 0, time.UTC); !group.CreatedAt.Equal(want) {
+		t.Errorf("unexpected creation time %s", group.CreatedAt)
+	}
+	if len(group.Members) != 1 || group.Members[0].ID != 1313 || len(group.Members[0].Balance) != 1 ||
+		group.Members[0].Balance[0].Amount != "-10465000.0" {
+		t.Errorf("unexpected members %+v", group.Members)
+	}
+	if want := (Debt{CurrencyCode: "IRR", From: 1314, To: 1313, Amount: "525000.0"}); len(group.SimplifiedDebts) != 2 ||
+		group.SimplifiedDebts[1] != want {
+		t.Errorf("unexpected simplified debts %+v", group.SimplifiedDebts)
+	}
+}
 
 func TestClient_Groups(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
@@ -105,10 +126,18 @@ func TestClient_Groups(t *testing.T) {
 			client:       http.DefaultClient,
 		}
 
-		_, err := c.Groups(context.Background())
+		groups, err := c.Groups(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
+		if len(groups) != 1 {
+			t.Fatalf("unexpected number of groups %d", len(groups))
+		}
+		checkGroup(t, groups[0])
+	})
+
+	testRequest(t, http.MethodGet, "/api/v3.0/get_groups", "", func(c *client) (interface{}, error) {
+		return c.Groups(context.Background())
 	})
 }
 
@@ -205,10 +234,15 @@ func TestClient_GroupByID(t *testing.T) {
 			client:       http.DefaultClient,
 		}
 
-		_, err := c.GroupByID(context.Background(), 1)
+		group, err := c.GroupByID(context.Background(), 1)
 		if err != nil {
 			t.Fatal(err)
 		}
+		checkGroup(t, *group)
+	})
+
+	testRequest(t, http.MethodGet, "/api/v3.0/get_group/1", "", func(c *client) (interface{}, error) {
+		return c.GroupByID(context.Background(), 1)
 	})
 }
 
