@@ -38,6 +38,48 @@ func main() {
 }
 ~~~
 
+## Configuration
+
+By default the client uses `http.DefaultClient`, which has no timeout. Use your own HTTP client to change it:
+
+~~~go
+client := splitwise.NewClient(auth, splitwise.WithHTTPClient(&http.Client{Timeout: 10 * time.Second}))
+~~~
+
+`WithBaseURL` changes the server address, e.g. to use a mock server in your tests.
+
+### OAuth 2
+
+An API key only gives access to your own account. To access the accounts of other users, get their tokens via OAuth 2 with
+a library like [golang.org/x/oauth2](https://pkg.go.dev/golang.org/x/oauth2) and pass them with `AuthFunc`:
+
+~~~go
+config := &oauth2.Config{
+  ClientID:     "YOUR_CONSUMER_KEY",
+  ClientSecret: "YOUR_CONSUMER_SECRET",
+  RedirectURL:  "https://example.com/callback",
+  Endpoint: oauth2.Endpoint{
+    AuthURL:  splitwise.ServerAddress + "/oauth/authorize",
+    TokenURL: splitwise.ServerAddress + "/oauth/token",
+  },
+}
+
+// Send the user to config.AuthCodeURL(state), then use the code received by the redirect URL
+token, err := config.Exchange(ctx, code)
+if err != nil {
+  return err
+}
+
+tokens := config.TokenSource(ctx, token)
+client := splitwise.NewClient(splitwise.AuthFunc(func() (string, error) {
+  token, err := tokens.Token()
+  if err != nil {
+    return "", err
+  }
+  return token.AccessToken, nil
+}))
+~~~
+
 ## Supported methods
 
 All the endpoints of the [Splitwise API v3.0](https://dev.splitwise.com) are supported:
@@ -67,8 +109,8 @@ expenses, err := client.Expenses(
 
 ## Error handling
 
-Common HTTP errors are returned as `ErrInvalidToken`, `ErrPermissionDenied`, `ErrRecordNotFound` and
-`ErrSplitwiseServer`. If Splitwise explains why it rejected an operation, the error is a `*ResponseError` with its messages:
+Common HTTP errors are returned as `ErrInvalidToken`, `ErrPermissionDenied`, `ErrRecordNotFound`, `ErrTooManyRequests`
+and `ErrSplitwiseServer`. If Splitwise explains why it rejected an operation, the error is a `*ResponseError` with its messages:
 
 ~~~go
 err := client.DeleteExpense(ctx, id)

@@ -19,3 +19,12 @@ type apiKeyAuthProvider struct {
 func (a apiKeyAuthProvider) Auth() (string, error) {
 	return a.apiKey, nil
 }
+
+// AuthFunc is an adapter to use a function as an AuthProvider. It is called for each request, so it can be used for tokens
+// that expire, like the OAuth 2 ones.
+type AuthFunc func() (string, error)
+
+// Auth Provides the auth token header used in calling the APIs
+func (f AuthFunc) Auth() (string, error) {
+	return f()
+}

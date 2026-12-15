@@ -331,3 +331,37 @@ func TestClient_UpdateUser(t *testing.T) {
 		}
 	})
 }
+
+func TestClient_UpdateUser_response(t *testing.T) {
+	tests := []struct {
+		name, body string
+		failed     bool
+	}{
+		{name: "in the user field", body: `{"user": {"id": 1313, "locale": "en"}, "errors": {}}`},
+		{name: "as documented", body: `{"id": 1313, "locale": "en"}`},
+		{name: "failure", body: `{"user": null, "errors": {"email": ["is invalid"]}}`, failed: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newTestClient(t, func(rw http.ResponseWriter, req *http.Request) {
+				_, _ = rw.Write([]byte(tt.body))
+			})
+
+			user, err := c.UpdateUser(context.Background(), 1313, UserLocaleField("en"))
+			if tt.failed {
+				var respErr *ResponseError
+				if !errors.As(err, &respErr) || user != nil {
+					t.Fatalf("unexpected result %+v, %v", user, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if user.ID != 1313 || user.Locale != "en" {
+				t.Errorf("unexpected user %+v", user)
+			}
+		})
+	}
+}

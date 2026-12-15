@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 )
 
 type Client interface {
@@ -22,13 +23,36 @@ const (
 	ServerAddress = "https://secure.splitwise.com"
 )
 
+// ClientOption changes the default settings of a Client
+type ClientOption func(c *client)
+
+// WithHTTPClient sets the HTTP client used for calling the APIs, e.g. to set a timeout or a custom transport. The default
+// is http.DefaultClient.
+func WithHTTPClient(httpClient *http.Client) ClientOption {
+	return func(c *client) {
+		c.client = httpClient
+	}
+}
+
+// WithBaseURL sets the address of the server, e.g. to use a mock server in tests. The default is ServerAddress.
+func WithBaseURL(baseURL string) ClientOption {
+	return func(c *client) {
+		c.baseURL = strings.TrimRight(baseURL, "/")
+	}
+}
+
 // NewClient returns a new Client with the given AuthProvider
-func NewClient(authProvider AuthProvider) Client {
-	return &client{
+func NewClient(authProvider AuthProvider, options ...ClientOption) Client {
+	c := &client{
 		AuthProvider: authProvider,
 		baseURL:      ServerAddress,
 		client:       http.DefaultClient,
 	}
+	for _, option := range options {
+		option(c)
+	}
+
+	return c
 }
 
 type client struct {
@@ -51,6 +75,8 @@ func (c client) checkError(res *http.Response) error {
 		return ErrPermissionDenied
 	case res.StatusCode == 404:
 		return ErrRecordNotFound
+	case res.StatusCode == 429:
+		return ErrTooManyRequests
 	case res.StatusCode == 500:
 		return ErrSplitwiseServer
 	default:

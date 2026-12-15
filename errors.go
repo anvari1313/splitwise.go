@@ -16,6 +16,10 @@ var (
 	// ErrRecordNotFound will be returned in case of receiving 404 from the service
 	ErrRecordNotFound = errors.New("invalid API Request: record not found")
 
+	// ErrTooManyRequests will be returned in case of receiving 429 from the service, i.e. when the rate limit is exceeded.
+	// The request can be retried after a short delay.
+	ErrTooManyRequests = errors.New("too many requests: rate limit exceeded")
+
 	// ErrSplitwiseServer will be returned on 500 internal server errors
 	ErrSplitwiseServer = errors.New("splitwise internal server error")
 )

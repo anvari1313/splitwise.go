@@ -94,8 +94,11 @@ func (c client) UserByID(ctx context.Context, id uint64) (*User, error) {
 	return &response.User, nil
 }
 
+// updateUserResponse accepts the user either in the "user" field or, as it is documented, as the response itself
 type updateUserResponse struct {
-	User CurrentUser `json:"user"`
+	responseStatus
+	CurrentUser
+	User *CurrentUser `json:"user"`
 }
 
 func (c client) UpdateUser(ctx context.Context, id uint64, fields ...UserUpdatableField) (*CurrentUser, error) {
@@ -110,7 +113,15 @@ func (c client) UpdateUser(ctx context.Context, id uint64, fields ...UserUpdatab
 		return nil, err
 	}
 
-	return &response.User, nil
+	if err = response.err(); err != nil {
+		return nil, err
+	}
+
+	if response.User == nil {
+		return &response.CurrentUser, nil
+	}
+
+	return response.User, nil
 }
 
 type UserUpdatableField interface {
