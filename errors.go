@@ -2,6 +2,8 @@ package splitwise
 
 import (
 	"errors"
+	"sort"
+	"strings"
 )
 
 var (
@@ -17,3 +19,37 @@ var (
 	// ErrSplitwiseServer will be returned on 500 internal server errors
 	ErrSplitwiseServer = errors.New("splitwise internal server error")
 )
+
+// baseErrorField is the key used by the API for the errors that are not related to a specific field
+const baseErrorField = "base"
+
+// ResponseError will be returned when the service answers with 200 OK but reports in the response body that the
+// operation has failed. Use errors.As to access its details.
+type ResponseError struct {
+	// Errors contains the error messages by field name. General errors are under the "base" key. It may be empty if
+	// the service gives no reason for the failure.
+	Errors map[string][]string
+}
+
+func (e *ResponseError) Error() string {
+	if len(e.Errors) == 0 {
+		return "splitwise: operation failed"
+	}
+
+	fields := make([]string, 0, len(e.Errors))
+	for field := range e.Errors {
+		fields = append(fields, field)
+	}
+	sort.Strings(fields)
+
+	parts := make([]string, 0, len(fields))
+	for _, field := range fields {
+		message := strings.Join(e.Errors[field], ", ")
+		if field != baseErrorField {
+			message = field + ": " + message
+		}
+		parts = append(parts, message)
+	}
+
+	return "splitwise: operation failed: " + strings.Join(parts, "; ")
+}
