@@ -20,16 +20,16 @@ type Expenses interface {
 	ExpenseByID(ctx context.Context, id uint64) (ExpenseResponse, error)
 
 	// CreateExpenseSplitEqually creates an expense in a group and splits it equally between the group members. The
-	// current user is assumed to be the payer.
+	// current user is assumed to be the payer. It returns the created expense, including its ID.
 	//
 	// A *ResponseError is returned if the API rejects the expense.
-	CreateExpenseSplitEqually(ctx context.Context, expense ExpenseSplitEqually) ([]Expense, error)
+	CreateExpenseSplitEqually(ctx context.Context, expense ExpenseSplitEqually) ([]ExpenseResponse, error)
 
 	// CreateExpenseByShare creates an expense that is split by the given shares. See UserShare for the ways to identify
-	// the user of a share.
+	// the user of a share. It returns the created expense, including its ID.
 	//
 	// A *ResponseError is returned if the API rejects the expense.
-	CreateExpenseByShare(ctx context.Context, expense Expense, usersShares []UserShare) ([]Expense, error)
+	CreateExpenseByShare(ctx context.Context, expense Expense, usersShares []UserShare) ([]ExpenseResponse, error)
 
 	// UpdateExpense updates the given fields of an expense and returns the result. The fields that are not given keep
 	// their values.
@@ -154,25 +154,21 @@ type ExpenseResponse struct {
 	} `json:"comments"`
 }
 
-type createExpenseResponse struct {
-	responseStatus
-	Expenses []Expense `json:"expenses"`
-}
-
 type expensesResponse struct {
 	Expenses []ExpenseResponse `json:"expenses"`
 }
 
-type expenseUpdateResponse struct {
+// expenseWriteResponse is the response of the endpoints that create or update an expense
+type expenseWriteResponse struct {
 	responseStatus
 	Expenses []ExpenseResponse `json:"expenses"`
 }
 
-func (c client) CreateExpenseSplitEqually(ctx context.Context, expense ExpenseSplitEqually) ([]Expense, error) {
-	return c.expenseCreate(ctx, expense)
+func (c client) CreateExpenseSplitEqually(ctx context.Context, expense ExpenseSplitEqually) ([]ExpenseResponse, error) {
+	return c.expenseWrite(ctx, "/create_expense", expense)
 }
 
-func (c client) CreateExpenseByShare(ctx context.Context, expense Expense, usersShares []UserShare) ([]Expense, error) {
+func (c client) CreateExpenseByShare(ctx context.Context, expense Expense, usersShares []UserShare) ([]ExpenseResponse, error) {
 	// Prepare to merge expense and the user shares on the same struct
 	unmerged := []interface{}{expense}
 	for i, share := range usersShares {
@@ -185,12 +181,12 @@ func (c client) CreateExpenseByShare(ctx context.Context, expense Expense, users
 		return nil, err
 	}
 
-	return c.expenseCreate(ctx, expenseByShares)
+	return c.expenseWrite(ctx, "/create_expense", expenseByShares)
 }
 
-func (c client) expenseCreate(ctx context.Context, body interface{}) ([]Expense, error) {
-	var response createExpenseResponse
-	err := c.doRequest(ctx, http.MethodPost, "/create_expense", nil, body, &response)
+func (c client) expenseWrite(ctx context.Context, path string, body interface{}) ([]ExpenseResponse, error) {
+	var response expenseWriteResponse
+	err := c.doRequest(ctx, http.MethodPost, path, nil, body, &response)
 	if err != nil {
 		return nil, err
 	}
@@ -296,17 +292,7 @@ func (c client) UpdateExpense(ctx context.Context, id uint64, shares []UserShare
 		}
 	}
 
-	var response expenseUpdateResponse
-	err := c.doRequest(ctx, http.MethodPost, "/update_expense/"+strconv.FormatUint(id, 10), nil, body, &response)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := response.err(); err != nil {
-		return nil, err
-	}
-
-	return response.Expenses, nil
+	return c.expenseWrite(ctx, "/update_expense/"+strconv.FormatUint(id, 10), body)
 }
 
 func (c client) DeleteExpense(ctx context.Context, id uint64) error {

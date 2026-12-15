@@ -167,10 +167,13 @@ func TestClient_CreateExpenseSplitEqually(t *testing.T) {
 			client:       http.DefaultClient,
 		}
 
-		_, err := c.CreateExpenseSplitEqually(context.Background(), expectedReqBody[0])
+		expenses, err := c.CreateExpenseSplitEqually(context.Background(), expectedReqBody[0])
 
 		if err != nil {
 			t.Fatal(err)
+		}
+		if len(expenses) != 1 || expenses[0].ID != 51023 || expenses[0].Cost != "25.0" {
+			t.Errorf("unexpected expenses %+v", expenses)
 		}
 	})
 }
@@ -364,10 +367,13 @@ func TestClient_CreateExpenseByShare(t *testing.T) {
 			client:       http.DefaultClient,
 		}
 
-		_, err := c.CreateExpenseByShare(context.Background(), expense, userShares)
+		expenses, err := c.CreateExpenseByShare(context.Background(), expense, userShares)
 
 		if err != nil {
 			t.Fatal(err)
+		}
+		if len(expenses) != 1 || expenses[0].ID != 51023 || expenses[0].Cost != "25.0" {
+			t.Errorf("unexpected expenses %+v", expenses)
 		}
 	})
 }
@@ -789,13 +795,58 @@ func TestClient_CreateExpense_responseError(t *testing.T) {
 	})
 }
 
+func TestClient_CreateExpense_nullFields(t *testing.T) {
+	// All the fields that can be null according to the API specification
+	const response = `{"expenses": [{
+		"id": 51023,
+		"cost": "25.0",
+		"details": null,
+		"group_id": null,
+		"friendship_id": null,
+		"expense_bundle_id": null,
+		"email_reminder_in_advance": null,
+		"next_repeat": null,
+		"created_by": null,
+		"updated_by": null,
+		"deleted_at": null,
+		"deleted_by": null,
+		"receipt": {"large": null, "original": null},
+		"comments": [{"id": 1, "deleted_at": null}]
+	}], "errors": {}}`
+
+	calls := map[string]func(c *client) ([]ExpenseResponse, error){
+		"split equally": func(c *client) ([]ExpenseResponse, error) {
+			return c.CreateExpenseSplitEqually(context.Background(), ExpenseSplitEqually{SplitEqually: true})
+		},
+		"by share": func(c *client) ([]ExpenseResponse, error) {
+			return c.CreateExpenseByShare(context.Background(), Expense{}, []UserShare{{UserID: 1}})
+		},
+	}
+
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			c := newTestClient(t, func(rw http.ResponseWriter, _ *http.Request) {
+				_, _ = rw.Write([]byte(response))
+			})
+
+			expenses, err := call(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(expenses) != 1 || expenses[0].ID != 51023 || expenses[0].GroupId != 0 || expenses[0].DeletedAt != "" {
+				t.Errorf("unexpected expenses %+v", expenses)
+			}
+		})
+	}
+}
+
 func TestClient_CreateExpenseByShare_email(t *testing.T) {
 	c := newTestClient(t, expenseTestHandler(t, http.MethodPost, "/api/v3.0/create_expense",
 		`{"cost":"25","description":"Grocery run","details":"","date":"","repeat_interval":"","currency_code":"","category_id":0,"group_id":0,`+
 			`"users__0__user_id":54123,"users__0__paid_share":"25","users__0__owed_share":"13.55",`+
 			`"users__1__email":"neuyewxyz@example.com","users__1__first_name":"Neu","users__1__last_name":"Yewzer",`+
 			`"users__1__paid_share":"0","users__1__owed_share":"11.45"}`,
-		`{"expenses": [{"cost": "25.0", "description": "Grocery run"}], "errors": {}}`))
+		`{"expenses": [{"id": 51023, "cost": "25.0", "description": "Grocery run"}], "errors": {}}`))
 
 	expenses, err := c.CreateExpenseByShare(context.Background(), Expense{Cost: "25", Description: "Grocery run"}, []UserShare{
 		// The user ID takes precedence
@@ -805,7 +856,8 @@ func TestClient_CreateExpenseByShare_email(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []Expense{{Cost: "25.0", Description: "Grocery run"}}; !reflect.DeepEqual(expenses, want) {
+	want := []ExpenseResponse{{ID: 51023, Expense: Expense{Cost: "25.0", Description: "Grocery run"}}}
+	if !reflect.DeepEqual(expenses, want) {
 		t.Errorf("got %+v, want %+v", expenses, want)
 	}
 }
