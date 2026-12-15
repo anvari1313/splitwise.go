@@ -2,7 +2,6 @@ package splitwise
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strconv"
 	"time"
@@ -75,33 +74,8 @@ type friendsResponse struct {
 }
 
 func (c client) Friends(ctx context.Context) ([]Friend, error) {
-	url := c.baseURL + "/api/v3.0/get_friends"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	token, err := c.AuthProvider.Auth()
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Authorization", "Bearer "+token)
-	res, err := c.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		_ = res.Body.Close()
-	}()
-
-	err = c.checkError(res)
-	if err != nil {
-		return nil, err
-	}
-
 	var response friendsResponse
-	err = json.NewDecoder(res.Body).Decode(&response)
+	err := c.doRequest(ctx, http.MethodGet, "/get_friends", nil, nil, &response)
 	if err != nil {
 		return nil, err
 	}
