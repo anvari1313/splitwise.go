@@ -70,15 +70,27 @@ type responseStatus struct {
 	// Success is nil when the endpoint does not return the field
 	Success *bool          `json:"success"`
 	Errors  responseErrors `json:"errors"`
+	// Error is used instead of Errors by some endpoints, e.g. delete_friend. It is not documented.
+	Error responseErrors `json:"error"`
+}
+
+// messages returns the error messages of the response by field name
+func (s responseStatus) messages() responseErrors {
+	if len(s.Errors) != 0 {
+		return s.Errors
+	}
+
+	return s.Error
 }
 
 // err returns a *ResponseError if the response reports a failure and nil otherwise
 func (s responseStatus) err() error {
-	if len(s.Errors) == 0 && (s.Success == nil || *s.Success) {
+	messages := s.messages()
+	if len(messages) == 0 && (s.Success == nil || *s.Success) {
 		return nil
 	}
 
-	return &ResponseError{Errors: s.Errors}
+	return &ResponseError{Errors: messages}
 }
 
 // responseErrors decodes the different shapes of the "errors" field. Depending on the endpoint it is either an object of

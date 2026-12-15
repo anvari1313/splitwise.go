@@ -83,6 +83,10 @@ func TestClient_doRequest_badRequest(t *testing.T) {
 			message: "splitwise: operation failed: no name",
 		},
 		{
+			name: "with a singular error", body: `{"error": "no name"}`, structured: true,
+			message: "splitwise: operation failed: no name",
+		},
+		{
 			name: "without errors", body: `{"a": 1}`,
 			message: `unknown API status code: 400 - payload: {"a": 1}`,
 		},
@@ -124,6 +128,12 @@ func TestResponseStatus(t *testing.T) {
 		{name: "empty list", body: `{"success": true, "errors": []}`},
 		{name: "null", body: `{"errors": null}`},
 		{name: "no fields", body: `{}`},
+		{name: "null error", body: `{"success": true, "error": null}`},
+		{
+			name: "singular error", body: `{"error": "a"}`, failed: true,
+			want:    map[string][]string{"base": {"a"}},
+			message: "splitwise: operation failed: a",
+		},
 		{name: "empty field", body: `{"errors": {"base": []}}`},
 		{
 			name: "no reason", body: `{"success": false}`, failed: true,

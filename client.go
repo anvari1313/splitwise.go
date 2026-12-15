@@ -87,7 +87,7 @@ func (c client) checkError(res *http.Response) error {
 
 		// Some endpoints explain a 400 response the same way as a failure in a 200 OK response
 		var status responseStatus
-		if json.Unmarshal(body, &status) == nil && len(status.Errors) != 0 {
+		if json.Unmarshal(body, &status) == nil && len(status.messages()) != 0 {
 			return status.err()
 		}
 
