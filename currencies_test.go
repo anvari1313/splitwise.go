@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 )
 
@@ -41,9 +42,17 @@ func TestClient_Currencies(t *testing.T) {
 			client:       http.DefaultClient,
 		}
 
-		_, err := c.Currencies(context.Background())
+		currencies, err := c.Currencies(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
+		want := []Currency{{CurrencyCode: "EGP", Unit: "E£"}, {CurrencyCode: "ETB", Unit: "Br"}, {CurrencyCode: "EUR", Unit: "€"}}
+		if !reflect.DeepEqual(currencies, want) {
+			t.Errorf("got %+v, want %+v", currencies, want)
+		}
+	})
+
+	testRequest(t, http.MethodGet, "/api/v3.0/get_currencies", "", func(c *client) (interface{}, error) {
+		return c.Currencies(context.Background())
 	})
 }

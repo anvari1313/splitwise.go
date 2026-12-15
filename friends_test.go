@@ -134,6 +134,10 @@ func TestClient_Friends(t *testing.T) {
 		}
 		friendTestCheck(t, friends[0])
 	})
+
+	testRequest(t, http.MethodGet, "/api/v3.0/get_friends", "", func(c *client) (interface{}, error) {
+		return c.Friends(context.Background())
+	})
 }
 
 func TestClient_FriendByID(t *testing.T) {

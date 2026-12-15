@@ -109,9 +109,20 @@ func TestClient_Categories(t *testing.T) {
 			client:       http.DefaultClient,
 		}
 
-		_, err := c.Categories(context.Background())
+		categories, err := c.Categories(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
+		if len(categories) != 2 || categories[0].ID != 1 || categories[0].Name != "Utilities" || categories[1].ID != 2 {
+			t.Fatalf("unexpected categories %+v", categories)
+		}
+		if sub := categories[0].Subcategories; len(sub) != 1 || sub[0].ID != 48 || sub[0].Name != "Cleaning" ||
+			sub[0].IconTypes.Slim.Small != "https://s3.amazonaws.com/splitwise/uploads/category/icon/slim/utilities/cleaning.png" {
+			t.Errorf("unexpected subcategories %+v", sub)
+		}
+	})
+
+	testRequest(t, http.MethodGet, "/api/v3.0/get_categories", "", func(c *client) (interface{}, error) {
+		return c.Categories(context.Background())
 	})
 }
