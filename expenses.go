@@ -95,6 +95,7 @@ type ExpenseResponse struct {
 	Expense
 	ID                     uint64   `json:"id"`
 	FriendshipID           uint64   `json:"friendship_id"`
+	ExpenseBundleID        uint64   `json:"expense_bundle_id"`
 	Repeats                bool     `json:"repeats"`
 	EmailReminder          bool     `json:"email_reminder"`
 	EmailReminderInAdvance int8     `json:"email_reminder_in_advance"`

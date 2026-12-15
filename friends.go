@@ -43,7 +43,8 @@ type Friend struct {
 		Medium string `json:"medium"`
 		Large  string `json:"large"`
 	} `json:"picture"`
-	Groups []struct {
+	CustomPicture bool `json:"custom_picture"`
+	Groups        []struct {
 		GroupId int `json:"group_id"`
 		Balance []struct {
 			CurrencyCode string `json:"currency_code"`
