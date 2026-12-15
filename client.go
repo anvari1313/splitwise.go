@@ -3,6 +3,7 @@ package splitwise
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 )
 
@@ -51,13 +52,17 @@ func (c client) checkError(res *http.Response) error {
 	case res.StatusCode == 500:
 		return ErrSplitwiseServer
 	default:
-		// This case normally should not be happened
-		var response interface{}
-		err := json.NewDecoder(res.Body).Decode(&response)
+		body, err := io.ReadAll(res.Body)
 		if err != nil {
 			return err
 		}
 
-		return fmt.Errorf("unknown API status code: %d - payload: %+v", res.StatusCode, response)
+		// Some endpoints explain a 400 response the same way as a failure in a 200 OK response
+		var status responseStatus
+		if json.Unmarshal(body, &status) == nil && len(status.Errors) != 0 {
+			return status.err()
+		}
+
+		return fmt.Errorf("unknown API status code: %d - payload: %s", res.StatusCode, body)
 	}
 }

@@ -73,6 +73,45 @@ func TestClient_doRequest(t *testing.T) {
 	})
 }
 
+func TestClient_doRequest_badRequest(t *testing.T) {
+	tests := []struct {
+		name, body, message string
+		structured          bool
+	}{
+		{
+			name: "with errors", body: `{"users": [], "errors": {"base": ["no name"]}}`, structured: true,
+			message: "splitwise: operation failed: no name",
+		},
+		{
+			name: "without errors", body: `{"a": 1}`,
+			message: `unknown API status code: 400 - payload: {"a": 1}`,
+		},
+		{
+			name: "not JSON", body: `<html>`,
+			message: "unknown API status code: 400 - payload: <html>",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newTestClient(t, func(rw http.ResponseWriter, req *http.Request) {
+				rw.WriteHeader(http.StatusBadRequest)
+				_, _ = rw.Write([]byte(tt.body))
+			})
+
+			err := c.doRequest(context.Background(), http.MethodPost, "/test", nil, nil, &struct{}{})
+			if err == nil || err.Error() != tt.message {
+				t.Fatalf("got %v, want %q", err, tt.message)
+			}
+
+			var respErr *ResponseError
+			if errors.As(err, &respErr) != tt.structured {
+				t.Errorf("unexpected error type %T", err)
+			}
+		})
+	}
+}
+
 func TestResponseStatus(t *testing.T) {
 	tests := []struct {
 		name, body string

@@ -23,8 +23,8 @@ var (
 // baseErrorField is the key used by the API for the errors that are not related to a specific field
 const baseErrorField = "base"
 
-// ResponseError will be returned when the service answers with 200 OK but reports in the response body that the
-// operation has failed. Use errors.As to access its details.
+// ResponseError will be returned when the service reports in the response body why the operation has failed. Many
+// endpoints do it in a 200 OK response and some in a 400 response. Use errors.As to access its details.
 type ResponseError struct {
 	// Errors contains the error messages by field name. General errors are under the "base" key. It may be empty if
 	// the service gives no reason for the failure.
