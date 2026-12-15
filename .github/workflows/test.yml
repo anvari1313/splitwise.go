@@ -1,18 +1,33 @@
 on: [push, pull_request]
 name: Test
+permissions:
+  contents: read
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
-        go-version: [1.16.x]
+        # 1.16 is the minimum supported version
+        go-version: ['1.16', oldstable, stable]
         os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
       - name: Install Go
-        uses: actions/setup-go@v2
+        uses: actions/setup-go@v7
         with:
           go-version: ${{ matrix.go-version }}
-      - name: Checkout code
-        uses: actions/checkout@v2
+      - name: Show Go version
+        run: go version
+      - name: Check formatting
+        # The output of gofmt differs between versions
+        if: matrix.go-version == 'stable'
+        run: |
+          files=$(gofmt -l .)
+          echo "$files"
+          test -z "$files"
+      - name: Vet
+        run: go vet ./...
       - name: Test
-        run: go test ./...
+        run: go test -race ./...
