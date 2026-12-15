@@ -1,35 +1,54 @@
 package splitwise
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"reflect"
 	"strconv"
+	"time"
 )
 
 // Expenses contains method to work with expense resource
 type Expenses interface {
-	// Expenses returns current user's expenses
-	Expenses(ctx context.Context) ([]ExpenseResponse, error)
+	// Expenses returns current user's expenses. The result can be filtered and paginated with the options, e.g.
+	// ExpensesGroupID or ExpensesLimit. Without ExpensesLimit the API returns at most 20 expenses.
+	Expenses(ctx context.Context, options ...ExpensesOption) ([]ExpenseResponse, error)
 
 	// ExpenseByID returns info about an expense choose by id
 	ExpenseByID(ctx context.Context, id uint64) (ExpenseResponse, error)
 
-	// // ExpenseByID returns information of an expense identified by id argument
-	// ExpenseByID(ctx context.Context, id uint64) (*Expense, error)
-
-	// CreateExpense Creates an expense. You may either split an expense equally (only with group_id provided), or
-	// supply a list of shares.
-	//If providing a list of shares, each share must include paid_share and owed_share, and must be identified by one
-	// of the following:
-	//email, first_name, and last_name
-	//user_id
-	//Note: 200 OK does not indicate a successful response. The operation was successful only if errors is empty.
+	// CreateExpenseSplitEqually creates an expense in a group and splits it equally between the group members. The
+	// current user is assumed to be the payer.
+	//
+	// A *ResponseError is returned if the API rejects the expense.
 	CreateExpenseSplitEqually(ctx context.Context, expense ExpenseSplitEqually) ([]Expense, error)
+
+	// CreateExpenseByShare creates an expense that is split by the given shares. See UserShare for the ways to identify
+	// the user of a share.
+	//
+	// A *ResponseError is returned if the API rejects the expense.
 	CreateExpenseByShare(ctx context.Context, expense Expense, usersShares []UserShare) ([]Expense, error)
+
+	// UpdateExpense updates the given fields of an expense and returns the result. The fields that are not given keep
+	// their values.
+	//
+	// With nil or empty shares, the shares of the expense don't change. Otherwise the API overwrites all the existing
+	// shares with the given ones, so they have to include the users whose share stays the same too.
+	//
+	// A *ResponseError is returned if the API rejects the update.
+	UpdateExpense(ctx context.Context, id uint64, shares []UserShare, fields ...ExpenseUpdatableField) ([]ExpenseResponse, error)
+
+	// DeleteExpense deletes an expense. It can be restored with UndeleteExpense.
+	//
+	// A *ResponseError is returned if the API reports a failure, e.g. when the expense is already deleted.
+	DeleteExpense(ctx context.Context, id uint64) error
+
+	// UndeleteExpense restores a deleted expense.
+	//
+	// A *ResponseError is returned if the API reports a failure.
+	UndeleteExpense(ctx context.Context, id uint64) error
 }
 
 type ActionBy struct {
@@ -61,10 +80,15 @@ type ExpenseSplitEqually struct {
 	SplitEqually bool `json:"split_equally"`
 }
 
+// UserShare is the share of a user in an expense. The user is identified either by UserID, or by Email, FirstName and
+// LastName. The latter are ignored if UserID is set.
 type UserShare struct {
 	UserID    uint64
 	PaidShare string
 	OwedShare string
+	Email     string
+	FirstName string
+	LastName  string
 }
 
 type ExpenseResponse struct {
@@ -119,11 +143,19 @@ type ExpenseResponse struct {
 		RelationId   uint32 `json:"relation_id"`
 		CreatedAt    string `json:"created_at"`
 		DeletedAt    string `json:"deleted_at"`
-		User         string `json:"user"`
+		User         struct {
+			Id        uint32 `json:"id"`
+			FirstName string `json:"first_name"`
+			LastName  string `json:"last_name"`
+			Picture   struct {
+				Medium string `json:"medium"`
+			} `json:"picture"`
+		} `json:"user"`
 	} `json:"comments"`
 }
 
 type createExpenseResponse struct {
+	responseStatus
 	Expenses []Expense `json:"expenses"`
 }
 
@@ -131,137 +163,107 @@ type expensesResponse struct {
 	Expenses []ExpenseResponse `json:"expenses"`
 }
 
+type expenseUpdateResponse struct {
+	responseStatus
+	Expenses []ExpenseResponse `json:"expenses"`
+}
+
 func (c client) CreateExpenseSplitEqually(ctx context.Context, expense ExpenseSplitEqually) ([]Expense, error) {
-	url := c.baseURL + "/api/v3.0/create_expense"
-
-	body, err := json.Marshal(expense)
-	if err != nil {
-		return nil, err
-	}
-
-	token, err := c.AuthProvider.Auth()
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewBuffer(body))
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Authorization", "Bearer "+token)
-	req.Header.Add("Content-Type", "application/json")
-	res, err := c.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		_ = res.Body.Close()
-	}()
-
-	err = c.checkError(res)
-	if err != nil {
-		return nil, err
-	}
-
-	var response createExpenseResponse
-	err = json.NewDecoder(res.Body).Decode(&response)
-
-	if err != nil {
-		return nil, err
-	}
-
-	return response.Expenses, nil
+	return c.expenseCreate(ctx, expense)
 }
 
 func (c client) CreateExpenseByShare(ctx context.Context, expense Expense, usersShares []UserShare) ([]Expense, error) {
-	url := c.baseURL + "/api/v3.0/create_expense"
-
 	// Prepare to merge expense and the user shares on the same struct
-	var unmerged []interface{}
-	unmerged = append(unmerged, expense)
+	unmerged := []interface{}{expense}
 	for i, share := range usersShares {
-		userStruct := generateUserStruct(share, i)
-		unmerged = append(unmerged, userStruct)
+		unmerged = append(unmerged, generateUserStruct(share, i))
 	}
 
 	// Merge the structs into a expense + each user shares
-	expenseByShares, err := MergeStructs(unmerged[:]...)
+	expenseByShares, err := MergeStructs(unmerged...)
 	if err != nil {
 		return nil, err
 	}
 
-	body, err := json.Marshal(expenseByShares)
-	if err != nil {
-		return nil, err
-	}
+	return c.expenseCreate(ctx, expenseByShares)
+}
 
-	token, err := c.AuthProvider.Auth()
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewBuffer(body))
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Authorization", "Bearer "+token)
-	req.Header.Add("Content-Type", "application/json")
-	res, err := c.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		_ = res.Body.Close()
-	}()
-
-	err = c.checkError(res)
-	if err != nil {
-		return nil, err
-	}
-
+func (c client) expenseCreate(ctx context.Context, body interface{}) ([]Expense, error) {
 	var response createExpenseResponse
-	err = json.NewDecoder(res.Body).Decode(&response)
-
+	err := c.doRequest(ctx, http.MethodPost, "/create_expense", nil, body, &response)
 	if err != nil {
+		return nil, err
+	}
+
+	if err := response.err(); err != nil {
 		return nil, err
 	}
 
 	return response.Expenses, nil
 }
 
-func (c client) Expenses(ctx context.Context) ([]ExpenseResponse, error) {
-	url := c.baseURL + "/api/v3.0/get_expenses"
+// ExpensesOption is a query parameter of the Expenses method
+type ExpensesOption func(query url.Values)
 
-	token, err := c.AuthProvider.Auth()
-	if err != nil {
-		return nil, err
+// ExpensesGroupID only returns the expenses of the given group. The API ignores ExpensesFriendID if it is also given.
+func ExpensesGroupID(id uint64) ExpensesOption {
+	return expenseQueryOption("group_id", strconv.FormatUint(id, 10))
+}
+
+// ExpensesFriendID only returns the expenses between the current user and the given one
+func ExpensesFriendID(id uint64) ExpensesOption {
+	return expenseQueryOption("friend_id", strconv.FormatUint(id, 10))
+}
+
+// ExpensesDatedAfter only returns the expenses dated after the given time, which is sent with a precision of seconds
+func ExpensesDatedAfter(t time.Time) ExpensesOption {
+	return expenseQueryOption("dated_after", expenseFormatTime(t))
+}
+
+// ExpensesDatedBefore only returns the expenses dated before the given time, which is sent with a precision of seconds
+func ExpensesDatedBefore(t time.Time) ExpensesOption {
+	return expenseQueryOption("dated_before", expenseFormatTime(t))
+}
+
+// ExpensesUpdatedAfter only returns the expenses updated after the given time, which is sent with a precision of seconds
+func ExpensesUpdatedAfter(t time.Time) ExpensesOption {
+	return expenseQueryOption("updated_after", expenseFormatTime(t))
+}
+
+// ExpensesUpdatedBefore only returns the expenses updated before the given time, which is sent with a precision of
+// seconds
+func ExpensesUpdatedBefore(t time.Time) ExpensesOption {
+	return expenseQueryOption("updated_before", expenseFormatTime(t))
+}
+
+// ExpensesLimit sets the maximum number of returned expenses. The API uses 20 by default.
+func ExpensesLimit(limit int) ExpensesOption {
+	return expenseQueryOption("limit", strconv.Itoa(limit))
+}
+
+// ExpensesOffset sets the number of expenses to skip. The API uses 0 by default.
+func ExpensesOffset(offset int) ExpensesOption {
+	return expenseQueryOption("offset", strconv.Itoa(offset))
+}
+
+func expenseQueryOption(key, value string) ExpensesOption {
+	return func(query url.Values) {
+		query.Set(key, value)
 	}
+}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
+func expenseFormatTime(t time.Time) string {
+	return t.UTC().Format(time.RFC3339)
+}
 
-	req.Header.Add("Authorization", "Bearer "+token)
-
-	res, err := c.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		_ = res.Body.Close()
-	}()
-
-	err = c.checkError(res)
-	if err != nil {
-		return nil, err
+func (c client) Expenses(ctx context.Context, options ...ExpensesOption) ([]ExpenseResponse, error) {
+	query := url.Values{}
+	for _, option := range options {
+		option(query)
 	}
 
 	var response expensesResponse
-	err = json.NewDecoder(res.Body).Decode(&response)
-
+	err := c.doRequest(ctx, http.MethodGet, "/get_expenses", query, nil, &response)
 	if err != nil {
 		return nil, err
 	}
@@ -274,35 +276,8 @@ type expenseByIDResponse struct {
 }
 
 func (c client) ExpenseByID(ctx context.Context, id uint64) (ExpenseResponse, error) {
-	url := c.baseURL + "/api/v3.0/get_expense/" + strconv.FormatUint(id, 10)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return ExpenseResponse{}, err
-	}
-
-	token, err := c.AuthProvider.Auth()
-	if err != nil {
-		return ExpenseResponse{}, err
-	}
-
-	req.Header.Add("Authorization", "Bearer "+token)
-
-	res, err := c.client.Do(req)
-	if err != nil {
-		return ExpenseResponse{}, err
-	}
-	defer func() {
-		_ = res.Body.Close()
-	}()
-
-	err = c.checkError(res)
-	if err != nil {
-		return ExpenseResponse{}, err
-	}
-
 	var response expenseByIDResponse
-	err = json.NewDecoder(res.Body).Decode(&response)
-
+	err := c.doRequest(ctx, http.MethodGet, "/get_expense/"+strconv.FormatUint(id, 10), nil, nil, &response)
 	if err != nil {
 		return ExpenseResponse{}, err
 	}
@@ -310,37 +285,169 @@ func (c client) ExpenseByID(ctx context.Context, id uint64) (ExpenseResponse, er
 	return response.Expense, nil
 }
 
+func (c client) UpdateExpense(ctx context.Context, id uint64, shares []UserShare, fields ...ExpenseUpdatableField) ([]ExpenseResponse, error) {
+	body := map[string]interface{}{}
+	for _, field := range fields {
+		body[field.Key()] = field.Value()
+	}
+	for i, share := range shares {
+		for _, field := range expenseShareFields(share, i) {
+			body[field.key] = field.value
+		}
+	}
+
+	var response expenseUpdateResponse
+	err := c.doRequest(ctx, http.MethodPost, "/update_expense/"+strconv.FormatUint(id, 10), nil, body, &response)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := response.err(); err != nil {
+		return nil, err
+	}
+
+	return response.Expenses, nil
+}
+
+func (c client) DeleteExpense(ctx context.Context, id uint64) error {
+	return c.expenseChangeDeleted(ctx, "/delete_expense/", id)
+}
+
+func (c client) UndeleteExpense(ctx context.Context, id uint64) error {
+	return c.expenseChangeDeleted(ctx, "/undelete_expense/", id)
+}
+
+func (c client) expenseChangeDeleted(ctx context.Context, path string, id uint64) error {
+	var response responseStatus
+	err := c.doRequest(ctx, http.MethodPost, path+strconv.FormatUint(id, 10), nil, nil, &response)
+	if err != nil {
+		return err
+	}
+
+	return response.err()
+}
+
+// ExpenseUpdatableField is a field of an expense that can be changed by the UpdateExpense method
+type ExpenseUpdatableField interface {
+	Key() string
+	Value() interface{}
+}
+
+type expenseUpdatableField struct {
+	key   string
+	value interface{}
+}
+
+func (e expenseUpdatableField) Key() string {
+	return e.key
+}
+
+func (e expenseUpdatableField) Value() interface{} {
+	return e.value
+}
+
+// ExpenseCostField changes the cost, a decimal value with up to 2 decimal places
+func ExpenseCostField(value string) ExpenseUpdatableField {
+	return &expenseUpdatableField{
+		key:   "cost",
+		value: value,
+	}
+}
+
+// ExpenseDescriptionField changes the short description
+func ExpenseDescriptionField(value string) ExpenseUpdatableField {
+	return &expenseUpdatableField{
+		key:   "description",
+		value: value,
+	}
+}
+
+// ExpenseDetailsField changes the details, also known as notes
+func ExpenseDetailsField(value string) ExpenseUpdatableField {
+	return &expenseUpdatableField{
+		key:   "details",
+		value: value,
+	}
+}
+
+// ExpenseDateField changes the date and time the expense took place, e.g. "2012-05-02T13:00:00Z"
+func ExpenseDateField(value string) ExpenseUpdatableField {
+	return &expenseUpdatableField{
+		key:   "date",
+		value: value,
+	}
+}
+
+// ExpenseRepeatIntervalField changes the repeat interval: never, weekly, fortnightly, monthly or yearly
+func ExpenseRepeatIntervalField(value string) ExpenseUpdatableField {
+	return &expenseUpdatableField{
+		key:   "repeat_interval",
+		value: value,
+	}
+}
+
+// ExpenseCurrencyCodeField changes the currency to one of the codes returned by the Currencies method
+func ExpenseCurrencyCodeField(value string) ExpenseUpdatableField {
+	return &expenseUpdatableField{
+		key:   "currency_code",
+		value: value,
+	}
+}
+
+// ExpenseCategoryIDField changes the category to one of those returned by the Categories method
+func ExpenseCategoryIDField(value uint64) ExpenseUpdatableField {
+	return &expenseUpdatableField{
+		key:   "category_id",
+		value: value,
+	}
+}
+
+// ExpenseGroupIDField moves the expense to the given group, or outside of any group if the value is 0
+func ExpenseGroupIDField(value uint64) ExpenseUpdatableField {
+	return &expenseUpdatableField{
+		key:   "group_id",
+		value: value,
+	}
+}
+
+// expenseShareFields returns the request parameters of the share with the given index
+func expenseShareFields(share UserShare, index int) []expenseUpdatableField {
+	prefix := fmt.Sprintf("users__%d__", index)
+
+	var fields []expenseUpdatableField
+	if share.UserID != 0 {
+		fields = append(fields, expenseUpdatableField{key: prefix + "user_id", value: share.UserID})
+	} else {
+		fields = append(fields,
+			expenseUpdatableField{key: prefix + "email", value: share.Email},
+			expenseUpdatableField{key: prefix + "first_name", value: share.FirstName},
+			expenseUpdatableField{key: prefix + "last_name", value: share.LastName},
+		)
+	}
+
+	return append(fields,
+		expenseUpdatableField{key: prefix + "paid_share", value: share.PaidShare},
+		expenseUpdatableField{key: prefix + "owed_share", value: share.OwedShare},
+	)
+}
+
+// generateUserStruct returns a struct with the request parameters of a share, to be merged with the expense
 func generateUserStruct(userData UserShare, index int) interface{} {
-	userID := fmt.Sprintf("users__%d__user_id", index)
-	userIDTag := fmt.Sprintf("json:%q", userID)
+	fields := expenseShareFields(userData, index)
 
-	paidShare := fmt.Sprintf("users__%d__paid_share", index)
-	paidShareTag := fmt.Sprintf("json:%q", paidShare)
+	structFields := make([]reflect.StructField, 0, len(fields))
+	for i, field := range fields {
+		structFields = append(structFields, reflect.StructField{
+			Name: fmt.Sprintf("Share%dField%d", index, i),
+			Type: reflect.TypeOf(field.value),
+			Tag:  reflect.StructTag(fmt.Sprintf("json:%q", field.key)),
+		})
+	}
 
-	owedShare := fmt.Sprintf("users__%d__owed_share", index)
-	owedShareTag := fmt.Sprintf("json:%q", owedShare)
-	typ := reflect.StructOf([]reflect.StructField{
-		{
-			Name: fmt.Sprintf("UserID%d", index),
-			Type: reflect.TypeOf(int(0)),
-			Tag:  reflect.StructTag(userIDTag),
-		},
-		{
-			Name: fmt.Sprintf("PaidShare%d", index),
-			Type: reflect.TypeOf(string("")),
-			Tag:  reflect.StructTag(paidShareTag),
-		},
-		{
-			Name: fmt.Sprintf("OwedShare%d", index),
-			Type: reflect.TypeOf(string("")),
-			Tag:  reflect.StructTag(owedShareTag),
-		},
-	})
-
-	value := reflect.New(typ).Elem()
-	value.Field(0).SetInt(int64(userData.UserID))
-	value.Field(1).SetString(userData.PaidShare)
-	value.Field(2).SetString(userData.OwedShare)
+	value := reflect.New(reflect.StructOf(structFields)).Elem()
+	for i, field := range fields {
+		value.Field(i).Set(reflect.ValueOf(field.value))
+	}
 
 	return value.Addr().Interface()
 }
