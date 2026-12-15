@@ -14,6 +14,8 @@ type Client interface {
 	Expenses
 	Currencies
 	Categories
+	Comments
+	Notifications
 }
 
 const (
